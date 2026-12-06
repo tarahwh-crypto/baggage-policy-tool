@@ -1181,12 +1181,15 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
   }
 
   // 額度 EY（可能為計重制）、費率 JX：JX 無計重制費率，依聯航作業說明以 EY 計重制費率表（每 5 kg 一單位）計收。
-  // EY 計重制費率表（Weight Market: Block rate 5KG）之區域：依 IATA 分區對應；北非（MA／DZ／TN）依地理歸非洲。
+  // EY 計重制費率表（Weight Market: Block rate 5KG）之區域：原則依 IATA 分區對應，
+  // 與 EY 官網「Extra baggage prices by region」國家清單不同者以官網為準（etihad.com/en/help/baggage-information，2026/12/06 查證）：
+  // 埃及、摩洛哥、突尼西亞列非洲（蘇丹、阿爾及利亞依「all African destinations」同列非洲）；塞席爾列印度次大陸；阿富汗列亞洲；俄羅斯整國列歐洲。
+  var EY_COUNTRY_REGION = {EG:"AFRICA", SD:"AFRICA", MA:"AFRICA", DZ:"AFRICA", TN:"AFRICA", SC:"ISC", AF:"ASIA", RU:"EUROPE"};
   function eyRegion(code){
     var p = lookup(code);
     if(!p || p.unknown) return null;
     if(p.area === 1) return "AMERICAS";
-    if(/^(MA|DZ|TN)$/.test(p.country||"")) return "AFRICA";
+    if(EY_COUNTRY_REGION[p.country]) return EY_COUNTRY_REGION[p.country];
     return {SAS:"ISC", MEA:"ME", AFR:"AFRICA", EUR:"EUROPE", JPK:"ASIA", SEA:"ASIA", SWP:"AUS"}[p.subarea] || null;
   }
   var EY_REGION_NAME = {ME:L("中東","Middle East"), ISC:L("印度次大陸","Indian Subcontinent"), AFRICA:L("非洲","Africa"), EUROPE:L("歐洲","Europe"), ASIA:L("亞洲","Asia"), AUS:L("澳洲","Australia"), AMERICAS:L("美洲","Americas")};
