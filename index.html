@@ -318,6 +318,10 @@
   a.ref-link:hover{text-decoration:underline;}
 
   .rule-shot{margin-top:8px;}
+  .wc-box{margin-top:10px;padding:10px 12px;border:1px dashed currentColor;border-radius:8px;font-size:12.5px;line-height:1.6;text-align:left;}
+  .wc-title{font-weight:700;margin-bottom:4px;}
+  .wc-body ol{margin:4px 0 6px;padding-left:20px;}
+  .wc-eg{margin-top:4px;opacity:.9;}
   .rule-shot img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;display:block;background:#fff;cursor:zoom-in;}
   .rule-shot-cap{font-size:11px;color:var(--ink-dim);margin-top:4px;}
 
@@ -525,14 +529,14 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
            
         </summary>
         <div class="ocr-body">
-          <p class="ocr-desc"><span class="i18n-zh"><b>貼上文字、貼上／拖曳截圖，或上傳截圖檔案後，都請點「解析並帶入」。</b>截圖會先辨識成文字填入下方框內；辨識常有誤判（如 0/O、1/I、S/5），請核對修正後再點。能複製文字時請優先貼文字。</span><span class="i18n-en"><b>After pasting text, pasting / dragging a screenshot, or uploading a screenshot file, always click “Parse”.</b> A screenshot is first converted to text in the box below; recognition often misreads characters (e.g. 0/O, 1/I, S/5), so check and correct the text before clicking. Paste text whenever you can copy it.</span></p>
+          <p class="ocr-desc"><span class="i18n-zh"><b>貼上文字、貼上／拖曳截圖，或上傳截圖檔案後，都請點「解析並帶入」。</b>截圖會先辨識成文字填入下方框內；辨識常有誤判（如 0/O、1/I、S/5），請核對修正後再點。能複製文字時請優先貼文字。</span><span class="i18n-en"><b>After pasting text, pasting / dragging a screenshot, or uploading a screenshot file, always click “Import”.</b> A screenshot is first converted to text in the box below; recognition often misreads characters (e.g. 0/O, 1/I, S/5), so check and correct the text before clicking. Paste text whenever you can copy it.</span></p>
           <textarea id="parseText" class="parse-textarea" rows="4" placeholder="貼上行程文字，或直接貼上／拖曳截圖到這裡（Ctrl+V／Cmd+V，或拖放圖檔），完成後點「解析並帶入」。&#10;文字支援三種格式，例如：&#10;1 TPE SEA X AS 7210 JX O 28SEP&#10;2 SEA PDX O AS 434 G 28SEP&#10;&#10;或訂位系統逐點格式：&#10;1 OOKA EY5182JX Q 15SEP1550 OK ...&#10;2 XTPE EY 899   Q 15SEP1940 OK ...&#10;  OKA&#10;&#10;或時刻表／艙位顯示格式（可含或不含前面的序號）：&#10;7  CX 472 S 15SEP 2 HKGTPE&#10;8  JX 032 N 15SEP 2 TPESEA"></textarea>
           <div class="ocr-row" style="margin:-2px 0 12px;">
             <span class="ocr-or"><span class="i18n-zh">或上傳截圖檔案：</span><span class="i18n-en">or upload a screenshot:</span></span>
             <input type="file" id="ocrLiteFile" accept="image/*">
           </div>
           <div class="ocr-row">
-            <button id="parseGo" class="primary"><span class="i18n-zh">解析並帶入</span><span class="i18n-en">Parse</span></button>
+            <button id="parseGo" class="primary"><span class="i18n-zh">解析並帶入</span><span class="i18n-en">Import</span></button>
             <button id="ocrLiteGo" hidden style="display:none">辨識並帶入（免 AI OCR）</button>
           </div>
           <div class="ocr-status" id="parseStatus"></div>
@@ -991,6 +995,7 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
   document.getElementById("addRow").addEventListener("click", function(){ addSegRow(); recompute(); });
   document.getElementById("clearRows").addEventListener("click", function(){
     segBody.innerHTML = "";
+    BAG_CONCEPT = null;
     setSegLocked(false); // empty table → straight into edit mode for manual entry
     recompute();
   });
@@ -1164,7 +1169,69 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
     return {carrier:fmc.carrier, basisFrag:L("標示為其他／需人工確認，暫列 FMC 供參考，請人工核對", "Marked as other / manual check; FMC shown for reference only — verify manually")};
   }
 
-  function resultCardHTML(label, carrier, note, confirmed){
+  // 從貼上的行程文字判斷行李制度：行李欄如「25K」＝計重制，「2PC」「1P」＝計件制；兩者並存或都沒有＝未知。
+  var BAG_CONCEPT = null;
+  function detectBagConcept(text){
+    var t = (text||"").toUpperCase();
+    var w = t.match(/(^|[\s|])(\d{1,3})(K|KG)(?=$|[\s|])/m);
+    var pc = /(^|[\s|])\d{1,2}(P|PC|PCS)(?=$|[\s|])/m.test(t);
+    if(w && !pc) return {type:"weight", label:w[2]+"K", kg:parseInt(w[2],10)};
+    if(pc && !w) return {type:"piece"};
+    return null;
+  }
+
+  // 額度 EY（可能為計重制）、費率 JX：JX 無計重制費率，依聯航作業說明以 EY 計重制費率表（每 5 kg 一單位）計收。
+  // EY 計重制費率表（Weight Market: Block rate 5KG）之區域：依 IATA 分區對應；北非（MA／DZ／TN）依地理歸非洲。
+  function eyRegion(code){
+    var p = lookup(code);
+    if(!p || p.unknown) return null;
+    if(p.area === 1) return "AMERICAS";
+    if(/^(MA|DZ|TN)$/.test(p.country||"")) return "AFRICA";
+    return {SAS:"ISC", MEA:"ME", AFR:"AFRICA", EUR:"EUROPE", JPK:"ASIA", SEA:"ASIA", SWP:"AUS"}[p.subarea] || null;
+  }
+  var EY_REGION_NAME = {ME:L("中東","Middle East"), ISC:L("印度次大陸","Indian Subcontinent"), AFRICA:L("非洲","Africa"), EUROPE:L("歐洲","Europe"), ASIA:L("亞洲","Asia"), AUS:L("澳洲","Australia"), AMERICAS:L("美洲","Americas")};
+  // 每 5 kg 單價（USD）：任一端為澳洲 200；兩端皆在中東／印度次大陸／非洲 75；其餘 125；美洲無計重費率。
+  function eyBlockRate(a, b){
+    if(!a || !b || a === "AMERICAS" || b === "AMERICAS") return null;
+    if(a === "AUS" || b === "AUS") return 200;
+    var low = {ME:1, ISC:1, AFRICA:1};
+    return (low[a] && low[b]) ? 75 : 125;
+  }
+
+  // 額度 EY（可能為計重制）、費率 JX：JX 無計重制費率，依聯航作業說明以 EY 計重制費率表（每 5 kg 一單位）計收。
+  function weightConceptJXHTML(dep, arr){
+    var ey = findRule("EY");
+    var shot = (ey && ey.shot) ? '<div class="rule-shot"><img src="'+ey.shot.src+'" alt="'+esc(ey.shot.caption)+'" loading="lazy"><div class="rule-shot-cap">'+esc(ey.shot.caption)+L('（點圖可放大檢視）</div></div>', ' (click to enlarge)</div></div>') : '';
+    var known = BAG_CONCEPT && BAG_CONCEPT.type === "weight";
+    var title = known
+      ? L("⚖ 本行程為計重制（免費行李額度 ", "⚖ This itinerary uses the weight concept (free baggage allowance ")+BAG_CONCEPT.label+L("）", ")")
+      : L("⚖ 若本行程為計重制（免費行李額度顯示如 30K）", "⚖ If this itinerary uses the weight concept (free baggage allowance shown as e.g. 30K)");
+    var eg;
+    if(known){
+      // 以票面免費行李額度與本段起訖區域舉例：假設 3 件共「額度＋10 kg」。
+      var fba = BAG_CONCEPT.kg, total = fba + 10, excess = total - fba, blocks = Math.ceil(excess/5);
+      var ra = eyRegion(dep), rb = eyRegion(arr), rate = eyBlockRate(ra, rb);
+      var route = dep+"（"+(ra?EY_REGION_NAME[ra]:L("區域未知","region unknown"))+"）→ "+arr+"（"+(rb?EY_REGION_NAME[rb]:L("區域未知","region unknown"))+"）";
+      var routeEn = dep+" ("+(ra?EY_REGION_NAME[ra]:"region unknown")+") → "+arr+" ("+(rb?EY_REGION_NAME[rb]:"region unknown")+")";
+      eg = rate
+        ? L("例：本段免費行李額度 "+fba+" kg。若旅客 3 件共 "+total+" kg → 總超重 "+excess+" kg ＝ "+blocks+" 單位；"+route+" 每單位 USD "+rate+" → 收 <b>USD "+(blocks*rate)+"</b>（"+blocks+" × "+rate+"）。",
+            "e.g. Free baggage allowance for this journey is "+fba+" kg. If the passenger has 3 pieces totalling "+total+" kg → "+excess+" kg excess = "+blocks+" block(s); "+routeEn+" is USD "+rate+" per block → charge <b>USD "+(blocks*rate)+"</b> ("+blocks+" × "+rate+").")
+        : L("例：本段免費行李額度 "+fba+" kg。若旅客 3 件共 "+total+" kg → 總超重 "+excess+" kg ＝ "+blocks+" 單位；"+route+" 無法自動對應費率表區域，請依下表查單價後 × "+blocks+"。",
+            "e.g. Free baggage allowance for this journey is "+fba+" kg. If the passenger has 3 pieces totalling "+total+" kg → "+excess+" kg excess = "+blocks+" block(s); "+routeEn+" cannot be matched to the table automatically — look up the rate below and multiply by "+blocks+".");
+    } else {
+      eg = L("例：KIX-(EY*/JX)-TPE-(EY)-AUH-(EY)-CMN，2026/11/1 開票。免費行李額度依 EY（30 kg），超額費率依 JX。旅客 3 件共 35 kg → 總超重 5 kg ＝ 1 單位；亞洲（KIX）→ 非洲（CMN）每單位 USD 125 → 收 <b>USD 125</b>。",
+             "e.g. KIX-(EY*/JX)-TPE-(EY)-AUH-(EY)-CMN, issued 01NOV26. Free baggage allowance follows EY (30 kg), excess baggage charge follows JX. Passenger has 3 pieces totalling 35 kg → 5 kg excess = 1 block; Asia (KIX) → Africa (CMN) is USD 125 per block → charge <b>USD 125</b>.");
+    }
+    return '<div class="wc-box">'+
+      '<div class="wc-title">'+title+'</div>'+
+      '<div class="wc-body">'+L(
+        "超額行李費率仍依 <b>JX</b> 規定；但 JX 無計重制費率，故<b>以 EY 費率表之「Weight Market: Block rate (5KG)」計算</b>：<ol><li>不論件數，加總旅客所有託運行李重量，減去 EY 免費行李額度，得出「總超重」。</li><li>總超重每 5 kg 為 1 單位，不足 5 kg 以 1 單位計。</li><li>單位數 × 下表對應區域之單價（USD）＝應收費用。</li></ol>",
+        "The excess baggage charge still follows <b>JX</b> rules, but JX has no weight-concept rate, so <b>charge using the EY table “Weight Market: Block rate (5KG)”</b>:<ol><li>Regardless of the number of pieces, add up the weight of all checked bags and subtract the EY free baggage allowance to get the total excess weight.</li><li>Every 5 kg of excess is 1 block; a part block counts as 1 block.</li><li>Blocks × the rate (USD) for the matching regions in the table below = amount to charge.</li></ol>")+
+        '<div class="wc-eg">'+eg+'</div>'+
+      '</div>'+ shot +'</div>';
+  }
+
+  function resultCardHTML(label, carrier, note, confirmed, extraHTML){
     var rule = carrier ? findRule(carrier) : null;
     var isFeeCard = label === L("超額行李費率 (EB)","Excess Baggage Charge (EB)");
     var shotHTML = "";
@@ -1172,7 +1239,8 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
       shotHTML = '<div class="rule-shot"><img src="'+rule.shot.src+'" alt="'+esc(rule.shot.caption)+'" loading="lazy"><div class="rule-shot-cap">'+esc(rule.shot.caption)+L('（點圖可放大檢視）</div></div>', ' (click to enlarge)</div></div>');
     }
     var linksHTML = "";
-    if(rule && rule.refs && rule.refs.length){
+    // 確認為計重制（EY 額度、費率 JX）時不列 JX 官網／計算機連結：兩者皆為計件制，無對應可用費率。未知時保留連結供計件制查詢。
+    if(rule && rule.refs && rule.refs.length && !(extraHTML && BAG_CONCEPT && BAG_CONCEPT.type==="weight")){
       linksHTML = '<div class="result-links">' + rule.refs.map(function(rf){
         return '<a class="ref-link" href="'+esc(rf.url)+'" target="_blank" rel="noopener noreferrer">🔗 '+esc(rf.label)+'</a>';
       }).join('') + '</div>';
@@ -1180,6 +1248,7 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
     return '<div class="result-card'+(confirmed?"":" unconfirmed")+'">'+
       '<div><div class="result-carrier">'+label+'<span class="code">'+(carrier||"—")+'</span></div></div>'+
       '<div class="result-note">'+note+(carrier && !confirmed ? L("（尚待規則確認，勿直接用於報價）", " (rule not yet confirmed — do not quote from this)") : "")+'</div>'+
+      (extraHTML || "") +
       shotHTML +
       linksHTML +
       '</div>';
@@ -1436,7 +1505,8 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
       grid.className = "result-grid";
       grid.innerHTML =
         resultCardHTML(L("免費託運行李額度 (FBA)", "Free Baggage Allowance (FBA)"), result.allocOut.carrier, result.allocOut.note, result.allocOut.confirmed) +
-        resultCardHTML(L("超額行李費率 (EB)", "Excess Baggage Charge (EB)"), result.feeOut.carrier, result.feeOut.note, result.feeOut.confirmed);
+        resultCardHTML(L("超額行李費率 (EB)", "Excess Baggage Charge (EB)"), result.feeOut.carrier, result.feeOut.note, result.feeOut.confirmed,
+          (result.allocOut.carrier === "EY" && result.feeOut.carrier === "JX" && !(BAG_CONCEPT && BAG_CONCEPT.type==="piece")) ? weightConceptJXHTML(rawSegs[0].dep, rawSegs[rawSegs.length-1].arr) : "");
       resultsContainer.appendChild(grid);
       if(result.allocOut.carrier && /MSC/.test(result.allocOut.note + result.feeOut.note)){
         var s34 = document.createElement("div");
@@ -1450,10 +1520,6 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
         var dn = document.createElement("div");
         dn.className = "diverge-note";
         dn.textContent = L("⚠ 本", "⚠ In this ")+(multi?L("段", "journey"):L("行程", "itinerary"))+L("「免費行李額度」與「超額行李費率」適用不同承運人，請分開查表，勿混用同一家費率表。", ", the free baggage allowance and the excess baggage charge follow different carriers. Look them up separately — do not use one carrier’s table for both.");
-        // 額度 EY／費率 JX 的組合，計重制下容易誤用件數費率，於此明確提示計算方式。
-        if(result.allocOut.carrier === "EY" && result.feeOut.carrier === "JX"){
-          dn.textContent += L(" 額度 EY、費率 JX：若本行程適用計重制，請先加總旅客託運行李「總重量」與 EY 免費額度比較，超重部分再依 JX 單件超重費率計收，勿逐件分開計算。", " Allowance EY, charge JX: if the weight concept applies, first add up the total weight of the passenger’s checked bags and compare it with the EY allowance, then charge the excess at JX’s per-piece overweight rate — do not calculate bag by bag.");
-        }
         resultsContainer.appendChild(dn);
       }
 
@@ -1586,6 +1652,8 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
       var opOk = /^[A-Z0-9]{2,3}$/.test(opCand) && opCand !== mkt &&
                  (!/^([A-Z])\1$/.test(opCand) || /^[A-Z]$/.test(tokens[idx+1]||"") || !!findRule(opCand));
       if(idx<tokens.length && opOk){ op = opCand; idx++; }
+      // OCR 常把營運航空公司 JX 的 J 讀成 I 或 1（EY 5183 JX → EY 5183 IX）。IX 不會是本工具會遇到的 codeshare 營運方，逕行還原為 JX，並以紅框提醒人工核對。
+      if(/^(IX|1X)$/.test(op)){ op = "JX"; needFix = true; }
       if(idx<tokens.length && /^[A-Z]$/.test(tokens[idx])){ idx++; } // 艙等（選填）
       var date = "";
       // 日期改為往後掃描：OCR 可能在承運人／艙等欄留下雜訊（如 )X），逐欄比對會卡住而漏掉日期；
@@ -1735,6 +1803,7 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
         message:L("未能解析出任何航段，請確認格式是否接近範例（如「1 TPE SEA X AS 7210 JX O 28SEP」，或訂位系統的逐點行程文字），或改用手動輸入。", "No segments could be parsed. Check that the format is close to the examples (e.g. “1 TPE SEA X AS 7210 JX O 28SEP”, or the point-by-point reservation text), or enter the segments manually.")};
     }
     segBody.innerHTML = "";
+    BAG_CONCEPT = detectBagConcept(text);
     result.rows.forEach(function(r){ addSegRow(r); });
     setSegLocked(true); // 帶入結果 → 預設鎖定，不完整欄位以紅框標示
     recompute();
@@ -1870,7 +1939,7 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
         }
         parseTextEl.value = text.trim();
         // 截圖只負責「轉成文字」：填入文字框後由使用者核對，再點「解析並帶入」才判定，與貼文字的流程一致。
-        setStatus(L("已辨識出文字並填入上方框內。辨識常有誤判（如 0/O、1/I、B/8），請先核對、修正文字，再點「解析並帶入」。", "Text recognised and placed in the box above. Recognition often misreads characters (e.g. 0/O, 1/I, B/8) — check and correct the text, then click “Parse”."), "ok");
+        setStatus(L("已辨識出文字並填入上方框內。辨識常有誤判（如 0/O、1/I、B/8），請先核對、修正文字，再點「解析並帶入」。", "Text recognised and placed in the box above. Recognition often misreads characters (e.g. 0/O, 1/I, B/8) — check and correct the text, then click “Import”."), "ok");
       }).catch(function(){
         setStatus(L("無法載入或執行 OCR 引擎，請確認網路連線，或改用「貼上行程文字」。", "The OCR engine could not be loaded or run. Check the network connection, or paste the itinerary text instead."),"err");
       }).finally(function(){ goBtn.disabled = false; var parseBtnB = document.getElementById("parseGo"); if(parseBtnB) parseBtnB.disabled = false; });
@@ -1958,7 +2027,7 @@ table.seg th{white-space:normal;vertical-align:bottom;line-height:1.3;}
   if(LANG === "en"){
     // 僅存在於 HTML 屬性／圖片說明的文字，於此切換為英文。
     var ptEl = document.getElementById("parseText");
-    if(ptEl) ptEl.placeholder = "Paste the itinerary text, or paste / drag a screenshot here (Ctrl+V / Cmd+V, or drop an image), then click “Parse”.\nThree text formats are supported, e.g.:\n1 TPE SEA X AS 7210 JX O 28SEP\n2 SEA PDX O AS 434 G 28SEP\n\nor the point-by-point reservation format:\n1 OOKA EY5182JX Q 15SEP1550 OK ...\n2 XTPE EY 899 Q 15SEP1940 OK ...\n OKA\n\nor the schedule / availability format (with or without the leading sequence number):\n7 CX 472 S 15SEP 2 HKGTPE\n8 JX 032 N 15SEP 2 TPESEA";
+    if(ptEl) ptEl.placeholder = "Paste the itinerary text, or paste / drag a screenshot here (Ctrl+V / Cmd+V, or drop an image), then click “Import”.\nThree text formats are supported, e.g.:\n1 TPE SEA X AS 7210 JX O 28SEP\n2 SEA PDX O AS 434 G 28SEP\n\nor the point-by-point reservation format:\n1 OOKA EY5182JX Q 15SEP1550 OK ...\n2 XTPE EY 899 Q 15SEP1940 OK ...\n OKA\n\nor the schedule / availability format (with or without the leading sequence number):\n7 CX 472 S 15SEP 2 HKGTPE\n8 JX 032 N 15SEP 2 TPESEA";
     var lbEl = document.querySelector(".lightbox-close");
     if(lbEl) lbEl.setAttribute("aria-label", "Close image");
     rules.forEach(function(r){ if(r.shot) r.shot.caption = "EY Fix Fare table (from the Interline Service Instruction, “EY Excess Baggage Fee Table” tab)"; });
